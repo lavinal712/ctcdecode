@@ -171,7 +171,9 @@ DecoderState::decode()
   }
 
   // score the last word of each prefix that doesn't end with space
-  if (ext_scorer != nullptr && !ext_scorer->is_character_based()) {
+  const bool score_last_word = ext_scorer != nullptr && !ext_scorer->is_character_based() &&
+                               (ext_scorer->alpha != 0 || ext_scorer->beta != 0);
+  if (score_last_word) {
     for (size_t i = 0; i < beam_size && i < prefixes_copy.size(); ++i) {
       auto prefix = prefixes_copy[i];
       if (!prefix->is_empty() && prefix->character != space_id) {
@@ -188,6 +190,10 @@ DecoderState::decode()
   size_t num_prefixes = std::min(prefixes_copy.size(), beam_size);
   std::sort(prefixes_copy.begin(), prefixes_copy.begin() + num_prefixes,
             std::bind(prefix_compare_external_scores, _1, _2, scores));
+  // Keep the legacy second sort for tied beams only when it cannot undo LM scoring.
+  if (!score_last_word) {
+    std::sort(prefixes_copy.begin(), prefixes_copy.begin() + num_prefixes, prefix_compare);
+  }
 
   // compute aproximate ctc score as the return score, without affecting the
   // return order of decoding result. To delete when decoder gets stable.

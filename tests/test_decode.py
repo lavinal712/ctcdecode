@@ -1,8 +1,11 @@
 """Test decoders."""
 from __future__ import absolute_import, division, print_function
 
+import math
 import os
 import unittest
+from collections import defaultdict
+from itertools import groupby, product
 
 import ctcdecode
 import torch
@@ -62,6 +65,37 @@ class TestDecoders(unittest.TestCase):
         beam_result, beam_scores, timesteps, out_seq_len = decoder.decode(probs_seq)
         output_str = self.convert_to_string(beam_result[0][0], self.vocab_list, out_seq_len[0][0])
         self.assertEqual(output_str, self.beam_search_result[2])
+
+    def test_lm_ranks_final_word_without_trailing_space(self):
+        lm_path = os.path.join(os.path.dirname(__file__), "test.arpa")
+        labels = list("_ai ")
+        probs = torch.tensor([[[0.0, 0.4, 0.6, 0.0]]])
+        decoder = ctcdecode.CTCBeamDecoder(labels, model_path=lm_path, beam_width=2)
+        # The input favors "i", but test.arpa favors "a".
+        for alpha, expected in ((0, "i"), (1, "a")):
+            decoder.reset_params(alpha, 0)
+            tokens, _, _, lengths = decoder.decode(probs)
+            self.assertEqual(self.convert_to_string(tokens[0, 0], labels, lengths[0, 0]), expected)
+
+    def test_beam_search_matches_exhaustive_ctc(self):
+        labels = list("_ab")
+        probs = [[0.1, 0.8, 0.1], [0.7, 0.1, 0.2], [0.1, 0.7, 0.2]]
+        expected = defaultdict(float)
+        for path in product(range(len(labels)), repeat=len(probs)):
+            # Merge repeats before removing blanks so a_a becomes aa.
+            text = "".join(labels[c] for c, _ in groupby(path) if c != 0)
+            prob = 1.0
+            for frame, c in zip(probs, path):
+                prob *= frame[c]
+            expected[text] += prob
+
+        inputs = torch.tensor([probs])
+        for log_input in (False, True):
+            decoder = ctcdecode.CTCBeamDecoder(labels, beam_width=len(expected), log_probs_input=log_input)
+            tokens, scores, _, lengths = decoder.decode(inputs.log() if log_input else inputs)
+            for i, text in enumerate(sorted(expected, key=expected.get, reverse=True)):
+                self.assertEqual(self.convert_to_string(tokens[0, i], labels, lengths[0, i]), text)
+                self.assertAlmostEqual(scores[0, i].item(), -math.log(expected[text]), places=5)
 
     def test_probability_and_top_k_pruning(self):
         probs = torch.tensor([[[0.01, 0.60, 0.30, 0.09]]])

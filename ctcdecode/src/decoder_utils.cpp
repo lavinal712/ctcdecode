@@ -58,7 +58,6 @@ std::vector<std::pair<double, Output>> get_beam_search_result(
     }
   }
 
-  std::sort(space_prefixes.begin(), space_prefixes.end(), prefix_compare);
   std::vector<std::pair<double, Output>> output_vecs;
   for (size_t i = 0; i < beam_size && i < space_prefixes.size(); ++i) {
     std::vector<int> output;
